@@ -1,0 +1,77 @@
+#+title: Komissar
+
+Komissar evaluates advisory rules over shell command history. A rule receives
+requests with original source and parsed commands, a model name and caller-defined
+context. Matching rules return reprimands. The library does not execute commands
+or enforce policy.
+
+* Installation and checks
+
+Install SBCL and Quicklisp, then run:
+
+#+begin_src sh
+./script/bootstrap
+./script/check
+#+end_src
+
+Load =komissar= through ASDF. The default policy reports inline Python =-c=
+requests and requests to run =rg=, =grep= or =sed=.
+
+#+begin_src lisp
+(komissar:inspect-commands '("rg --files" "python3 -c 'print(42)'")
+                           :model "example-model")
+#+end_src
+
+Each reprimand has an identifier, instruction and priority. Results follow
+policy order, with at most one result per matching identifier. A model name is
+optional. A rule applies to all models when its =:models= list is empty.
+
+* Custom policies
+
+A predicate receives the complete history as a list of shell requests, followed
+by the model and context. Each request exposes =shell-request-source= and
+=shell-request-commands=. For example, this rule counts requests with heredocs.
+
+#+begin_src lisp
+(let* ((history (list (format nil "cat <<EOF~%first~%EOF~%")
+                      (format nil "cat <<EOF~%second~%EOF~%")))
+       (rule (komissar:make-rule
+              :identifier "repeated-heredocs"
+              :instruction "Review repeated heredocs."
+              :models '("example-model")
+              :predicate
+              (lambda (history model context)
+                (declare (ignore model context))
+                (>= (count-if
+                     (lambda (request)
+                       (some (lambda (command)
+                               (some #'komissar:shell-redirection-heredoc-body
+                                     (komissar:shell-command-redirections command)))
+                             (komissar:shell-request-commands request)))
+                     history)
+                    2))))
+       (policy (komissar:make-policy :rules (list rule))))
+  (komissar:inspect-commands history :model "example-model" :policy policy))
+#+end_src
+
+Call =default-policy= to obtain the default rules. Pass an explicit policy to
+=inspect-command= or =inspect-commands=. The caller supplies the history window
+and decides how to present the reprimands.
+
+* Shell parsing
+
+=parse-shell-command= returns simple commands in source order. Each command
+contains words and redirections. Words undergo quote removal, and heredoc
+redirections expose the delimiter, quoted status and literal body. Quoting,
+comments, common command separators, pipelines and redirections are recognized.
+Malformed quotes, redirections and unterminated heredocs signal
+=shell-parse-error=.
+
+This is static analysis, not a shell interpreter. It does not evaluate
+expansions, aliases, substitutions, shell functions or compound shell grammar.
+The parsed words cannot establish what a shell would actually execute. Do not
+use these results as a security boundary.
+
+* License
+
+COLL-Attribution. See [[file:LICENSE.lisp][LICENSE.lisp]].
